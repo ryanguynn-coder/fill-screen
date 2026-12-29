@@ -2,21 +2,73 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Fill the screen</title>
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
 img,video{display:block;width:100vw;height:100vh;object-fit:cover}
+iframe{display:block;width:100vw;height:100vh;border:0;background:#fff}
 p{color:#fff;font:24px/1.4 sans-serif;padding:40px;margin:0}</style></head>
 <body><script>
-// Usage: ?type=video&src=<link>  or  ?type=image&src=<link>. Plain JavaScript, since the frame's browser may be old.
+// Usage: ?type=video&src=<link>  or  ?type=image&src=<link>  or  ?type=live&space=<number>&src=<Art Blocks generator link>
+// type=live runs the piece, clicks it once to start it moving, then presses the spacebar that many times.
+// Plain JavaScript, since the frame's browser may be old.
 (function () {
   var q = {};
   location.search.slice(1).split('&').forEach(function (p) { var i = p.indexOf('='); if (i > 0) q[p.slice(0, i)] = decodeURIComponent(p.slice(i + 1)); });
   function say(t) { document.body.innerHTML = ''; var p = document.createElement('p'); p.textContent = t; document.body.appendChild(p); }
   if (!/^https?:\/\//i.test(q.src || '')) return say('No artwork link.');
   var video = q.type === 'video', tries = 0, e;
+  // The Wi-Fi may not be ready right after a restart, so try again before giving up.
+  function again() { if (++tries < 10) setTimeout(load, 5000); else say('The artwork did not load.'); }
+
+  // Runs inside the artwork's page.
+  function control(presses) {
+    var began = Date.now();
+    function key(name) {
+      var k = new KeyboardEvent(name, { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+      ['keyCode', 'which'].forEach(function (n) { Object.defineProperty(k, n, { get: function () { return 32; } }); });
+      document.body.dispatchEvent(k);
+    }
+    // Match the area around the artwork to its new background.
+    function match(c) {
+      try {
+        var s = document.createElement('canvas'); s.width = s.height = 1;
+        var x = s.getContext('2d'); x.drawImage(c, 2, 2, 1, 1, 0, 0, 1, 1);
+        var d = x.getImageData(0, 0, 1, 1).data;
+        if (d[3] === 255) document.documentElement.style.background = document.body.style.background = 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
+      } catch (err) {}
+    }
+    function start() {
+      var c = document.querySelector('canvas');
+      if ((document.readyState !== 'complete' || !c) && Date.now() - began < 20000) return setTimeout(start, 300);
+      setTimeout(function () {
+        var t = c || document.body, w = innerWidth / 2, h = innerHeight / 2;
+        ['mousedown', 'mouseup', 'click'].forEach(function (n) { t.dispatchEvent(new MouseEvent(n, { bubbles: true, cancelable: true, view: window, clientX: w, clientY: h })); });
+        for (var i = 0; i < presses; i++) { key('keydown'); key('keyup'); }
+        if (presses && c) for (i = 1; i <= 15; i++) setTimeout(function () { match(c); }, i * 1000);
+      }, 1000);
+    }
+    start();
+  }
+  function live() {
+    // This page runs the piece's code, so it only accepts Art Blocks, and keeps that code in a sandbox.
+    if (!/^https:\/\/generator\.artblocks\.io\//.test(q.src)) return say('Animate only works with Art Blocks links.');
+    var n = Math.min(parseInt(q.space, 10) || 0, 50), x = new XMLHttpRequest();
+    x.open('GET', q.src);
+    x.onerror = again;
+    x.onload = function () {
+      if (x.status !== 200) return again();
+      var base = '<base href="' + q.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">', run = '<script>(' + control + ')(' + n + ')<\/script>';
+      document.body.innerHTML = '';
+      e = document.createElement('iframe');
+      e.setAttribute('sandbox', 'allow-scripts');
+      e.srcdoc = x.responseText.replace(/<head[^>]*>/i, function (h) { return h + base; }) + run;
+      document.body.appendChild(e);
+    };
+    x.send();
+  }
   function load() {
+    if (q.type === 'live') return live();
     document.body.innerHTML = '';
     e = document.createElement(video ? 'video' : 'img');
     if (video) { e.muted = e.loop = e.autoplay = true; e.setAttribute('playsinline', ''); }
-    // The Wi-Fi may not be ready right after a restart, so try again before giving up.
-    e.onerror = function () { if (++tries < 10) setTimeout(load, 5000); else say('The artwork did not load.'); };
+    e.onerror = again;
     e.src = q.src;
     document.body.appendChild(e);
     if (video && e.play) { var r = e.play(); if (r && r.catch) r.catch(function () {}); }
